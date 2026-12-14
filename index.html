@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>1142929-FinalTerm</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#34281e,#120d09);color:#f1e4cc;font-family:"Noto Serif TC","Microsoft JhengHei",serif;display:flex;flex-direction:column;align-items:center;padding:10px}
+h1{margin:6px 0 2px;font-size:1.4rem;font-weight:700;letter-spacing:.15em}
+#bar{display:flex;gap:14px;align-items:center;margin:8px 0;flex-wrap:wrap;justify-content:center}
+.pl{padding:6px 16px;border-radius:999px;background:#0004;border:2px solid transparent;transition:.3s;display:flex;align-items:center;gap:8px}
+.pl i{width:16px;height:16px;border-radius:50%;display:inline-block}
+.pl.on{border-color:#e8c27a;box-shadow:0 0 14px #e8c27a77}
+#b i{background:radial-gradient(circle at 35% 35%,#666,#000)}
+#w i{background:radial-gradient(circle at 35% 35%,#fff,#b8b8b8)}
+canvas{width:min(94vw,600px);height:auto;aspect-ratio:1;border-radius:8px;box-shadow:0 12px 34px #000b;touch-action:manipulation;cursor:pointer}
+#msg{min-height:1.6em;margin:8px 0;color:#e8c27a}
+#btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+button,select{font:inherit;color:#f1e4cc;background:#4a3624;border:1px solid #8b6a43;border-radius:6px;padding:7px 14px;cursor:pointer}
+button:hover{background:#5d452e}button:focus-visible,select:focus-visible{outline:2px solid #e8c27a}
+button.off{opacity:.5;text-decoration:line-through}
+small{display:block;max-width:600px;margin-top:10px;color:#b9a888;line-height:1.6;text-align:center}
+#ov{position:fixed;inset:0;background:#000c;display:flex;align-items:center;justify-content:center;padding:16px}
+#ov.h{display:none}
+#box{background:#2a1e14;border:1px solid #8b6a43;border-radius:12px;padding:24px 28px;max-width:420px;text-align:center;line-height:1.8}
+#box h2{margin:0 0 8px;letter-spacing:.1em}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<h1>1142929-FinalTerm　九路圍棋</h1>
+<div id="bar">
+ <div class="pl on" id="b"><i></i>黑　提子 <b id="cb">0</b></div>
+ <div class="pl" id="w"><i></i>白　提子 <b id="cw">0</b></div>
+ <span id="mv">第 0 手</span>
+</div>
+<canvas id="c" width="600" height="600"></canvas>
+<div id="msg"></div>
+<div id="btns">
+ <select id="mode"><option value="ai">對電腦（你執黑）</option><option value="pvp">雙人對戰</option></select>
+ <button id="pass">虛手</button>
+ <button id="undo">悔棋</button>
+ <button id="new">重新開始</button>
+ <button id="mus">背景音樂</button>
+ <button id="sfxb">音效</button>
+</div>
+<small>規則：黑先白後，無氣的棋子被提掉；禁止自殺（除非能提子）；禁止立即打劫回提；雙方連續虛手即終局，採中國式數子（棋子＋圍住的空點），白貼 7 子。終局前請先把死子提掉。</small>
+
+<div id="ov"><div id="box"><h2 id="ot"></h2><p id="op"></p><button id="ob"></button></div></div>
+
+<script>
+const N=9,cv=document.getElementById('c'),g=cv.getContext('2d'),S=600,M=40,C=(S-2*M)/(N-1),KOMI=7;
+const $=id=>document.getElementById(id);
+let st,hist=[],over=false,busy=false,hov=-1,terr=null,anim={},ghosts=[],ripples=[],moves=0;
+
+/* ---------- 規則 ---------- */
+const nb=i=>{const x=i%N,y=i/N|0,r=[];if(x>0)r.push(i-1);if(x<N-1)r.push(i+1);if(y>0)r.push(i-N);if(y<N-1)r.push(i+N);return r};
+function grp(b,i){const c=b[i],s=[i],seen=new Set(s),libs=new Set();
+ for(let k=0;k<s.length;k++)for(const n of nb(s[k])){if(b[n]===0)libs.add(n);else if(b[n]===c&&!seen.has(n)){seen.add(n);s.push(n)}}
+ return{s,libs}}
+function tryMove(b,i,c,ko){
+ if(b[i]||i===ko)return null;
+ const d=b.slice();d[i]=c;const cap=[];
+ for(const n of nb(i))if(d[n]===3-c){const gp=grp(d,n);if(gp.libs.size===0)for(const x of gp.s){d[x]=0;cap.push(x)}}
+ const me=grp(d,i);if(me.libs.size===0)return null;
+ const nko=(cap.length===1&&me.s.length===1&&me.libs.size===1)?cap[0]:-1;
+ return{b:d,cap,ko:nko}}
+function area(b){const sc=[0,0,0],t=Array(81).fill(0),seen=new Set();
+ for(let i=0;i<81;i++){
+  if(b[i]){sc[b[i]]++;continue}
+  if(seen.has(i))continue;
+  const s=[i],bd=new Set();seen.add(i);
+  for(let k=0;k<s.length;k++)for(const n of nb(s[k])){if(b[n])bd.add(b[n]);else if(!seen.has(n)){seen.add(n);s.push(n)}}
+  if(bd.size===1){const c=[...bd][0];sc[c]+=s.length;s.forEach(x=>t[x]=c)}}
+ return{sc,t}}
+
+/* ---------- 遊戲流程 ---------- */
+function newGame(){st={b:Array(81).fill(0),turn:1,ko:-1,pass:0,last:-1,caps:[0,0,0]};hist=[];over=false;busy=false;terr=null;anim={};ghosts=[];ripples=[];moves=0;ui('黑棋先下')}
+function ui(m){
+ $('cb').textContent=st.caps[1];$('cw').textContent=st.caps[2];
+ $('b').classList.toggle('on',st.turn===1&&!over);$('w').classList.toggle('on',st.turn===2&&!over);
+ $('mv').textContent='第 '+moves+' 手';if(m!==undefined)$('msg').textContent=m}
+const humanTurn=()=>!over&&!busy&&($('mode').value==='pvp'||st.turn===1);
+function commit(i,r){
+ const now=performance.now(),c=st.turn,caps=[...st.caps];caps[c]+=r.cap.length;
+ hist.push(st);moves++;
+ st={b:r.b,turn:3-c,ko:r.ko,pass:0,last:i,caps};
+ anim[i]=now;ripples.push({i,t:now});
+ r.cap.forEach(x=>ghosts.push({x,c:3-c,t:now}));
+ sfx.place();if(r.cap.length)setTimeout(()=>sfx.cap(r.cap.length),90);
+ ui(r.cap.length?`提了 ${r.cap.length} 子！`:(r.ko>=0?'打劫：不可立即回提':''));
+ if($('mode').value==='ai'&&st.turn===2){busy=true;setTimeout(aiMove,650)}}
+function play(i){
+ if(!humanTurn()||i<0)return;
+ const r=tryMove(st.b,i,st.turn,st.ko);
+ if(!r){sfx.bad();$('msg').textContent=st.b[i]?'這裡已有棋子':(i===st.ko?'劫：不能立即回提':'禁著點：自殺手不可下');return}
+ commit(i,r)}
+function doPass(){
+ hist.push(st);moves++;sfx.pass();
+ st={...st,turn:3-st.turn,ko:-1,pass:st.pass+1,last:-1};
+ if(st.pass>=2)return finish();
+ ui((st.turn===1?'白':'黑')+'棋虛手');
+ if($('mode').value==='ai'&&st.turn===2){busy=true;setTimeout(aiMove,650)}}
+function finish(){
+ over=true;busy=false;const a=area(st.b);terr=a.t;
+ const B=a.sc[1],W=a.sc[2]+KOMI,win=B>W?'黑':'白';
+ ui('終局');sfx.win();
+ showOv('對局結束',`黑 ${B} 子　白 ${a.sc[2]} 子＋貼 ${KOMI} ＝ ${W}<br><b>${win}棋勝（${Math.abs(B-W)} 子）</b>`,'再來一局',newGame)}
+
+/* ---------- 電腦 ---------- */
+function aiMove(){
+ if(over){busy=false;return}
+ const b=st.b,c=2;let bs=-1e9,bi=-1,br=null;
+ for(let i=0;i<81;i++){
+  const r=tryMove(b,i,c,st.ko);if(!r)continue;
+  const ns=nb(i);
+  if(!r.cap.length&&ns.every(n=>b[n]===c))continue; // 不填自己的眼
+  const me=grp(r.b,i);let s=r.cap.length*10;
+  if(me.libs.size===1)s-=8*me.s.length;
+  for(const n of ns){
+   if(b[n]===1&&grp(r.b,n).libs.size===1)s+=3;
+   if(b[n]===c&&grp(b,n).libs.size===1&&me.libs.size>1)s+=6*grp(b,n).s.length;
+   if(b[n]===1)s+=1}
+  s-=(Math.abs(i%N-4)+Math.abs((i/N|0)-4))*.3;s+=Math.random()*1.5;
+  if(s>bs){bs=s;bi=i;br=r}}
+ const a=area(b);
+ busy=false;
+ if(bi<0||bs<-4||(st.pass>0&&a.sc[2]+KOMI>a.sc[1]))return doPass();
+ commit(bi,br)}
+
+/* ---------- 音效與音樂（WebAudio 合成，免外部檔案） ---------- */
+let AC,mg,sg,musicOn=true,sfxOn=true,nextT=0,step=0,deg=3;
+const P=[293.66,329.63,369.99,440,493.88];
+function initAudio(){
+ if(AC){AC.resume();return}
+ AC=new(window.AudioContext||window.webkitAudioContext)();
+ mg=AC.createGain();mg.gain.value=musicOn?.22:0;mg.connect(AC.destination);
+ sg=AC.createGain();sg.gain.value=sfxOn?.8:0;sg.connect(AC.destination);
+ nextT=AC.currentTime+.1;setInterval(sched,150)}
+function pluck(f,t,d,v){const o=AC.createOscillator(),e=AC.createGain();o.type='triangle';o.frequency.value=f;
+ e.gain.setValueAtTime(0,t);e.gain.linearRampToValueAtTime(v,t+.01);e.gain.exponentialRampToValueAtTime(.001,t+d);
+ o.connect(e);e.connect(mg);o.start(t);o.stop(t+d+.05)}
+function sched(){while(nextT<AC.currentTime+.6){
+ if(step%8===0)pluck(P[((step/8|0)%2)?3:0]/2,nextT,3,.5);
+ if(Math.random()<.75){deg=Math.max(0,Math.min(9,deg+[-2,-1,0,1,2][Math.random()*5|0]));pluck(P[deg%5]*(deg>=5?2:1),nextT,1.4,.35)}
+ nextT+=.5;step++}}
+function tone(f1,f2,d,type,v,t0=0){if(!AC)return;const t=AC.currentTime+t0,o=AC.createOscillator(),e=AC.createGain();
+ o.type=type;o.frequency.setValueAtTime(f1,t);o.frequency.exponentialRampToValueAtTime(f2,t+d);
+ e.gain.setValueAtTime(v,t);e.gain.exponentialRampToValueAtTime(.001,t+d);
+ o.connect(e);e.connect(sg);o.start(t);o.stop(t+d+.02)}
+const sfx={
+ place:()=>{tone(1200,300,.08,'square',.2);tone(180,80,.14,'sine',.6)},
+ cap:n=>{for(let k=0;k<Math.min(n,5);k++)tone(900-k*80,300,.18,'triangle',.4,k*.06)},
+ bad:()=>tone(160,90,.2,'sawtooth',.3),
+ pass:()=>tone(440,330,.25,'sine',.4),
+ win:()=>[523,659,784,1047].forEach((f,k)=>tone(f,f*1.001,.5,'triangle',.4,k*.15))};
+$('mus').onclick=()=>{musicOn=!musicOn;$('mus').classList.toggle('off',!musicOn);if(mg)mg.gain.value=musicOn?.22:0};
+$('sfxb').onclick=()=>{sfxOn=!sfxOn;$('sfxb').classList.toggle('off',!sfxOn);if(sg)sg.gain.value=sfxOn?.8:0};
+
+/* ---------- 繪圖與動畫 ---------- */
+const pos=i=>[M+(i%N)*C,M+(i/N|0)*C];
+function stone(x,y,c,sc=1,al=1){
+ const r=C*.46*sc;g.save();g.globalAlpha=al;
+ g.fillStyle='#0004';g.beginPath();g.ellipse(x+3,y+4,r,r*.95,0,0,7);g.fill();
+ const gr=g.createRadialGradient(x-r*.35,y-r*.35,r*.1,x,y,r);
+ if(c===1){gr.addColorStop(0,'#777');gr.addColorStop(1,'#000')}else{gr.addColorStop(0,'#fff');gr.addColorStop(1,'#b9b4aa')}
+ g.fillStyle=gr;g.beginPath();g.arc(x,y,r,0,7);g.fill();g.restore()}
+function draw(now){
+ const bg=g.createLinearGradient(0,0,S,S);bg.addColorStop(0,'#e6b96f');bg.addColorStop(1,'#c4903f');
+ g.fillStyle=bg;g.fillRect(0,0,S,S);
+ g.strokeStyle='#5a3a16';g.lineWidth=1.5;g.beginPath();
+ for(let k=0;k<N;k++){g.moveTo(M+k*C,M);g.lineTo(M+k*C,S-M);g.moveTo(M,M+k*C);g.lineTo(S-M,M+k*C)}
+ g.stroke();g.lineWidth=3;g.strokeRect(M,M,S-2*M,S-2*M);
+ g.fillStyle='#5a3a16';[[2,2],[6,2],[2,6],[6,6],[4,4]].forEach(([x,y])=>{g.beginPath();g.arc(M+x*C,M+y*C,4.5,0,7);g.fill()});
+ // 懸停預覽
+ if(hov>=0&&humanTurn()&&!st.b[hov]){const [x,y]=pos(hov);const ok=tryMove(st.b,hov,st.turn,st.ko);
+  stone(x,y,st.turn,1,ok?.4:.12)}
+ // 棋子（落子時由大縮小並淡入）
+ for(let i=0;i<81;i++)if(st.b[i]){
+  const [x,y]=pos(i),e=Math.min(1,(now-(anim[i]||-1e9))/260);
+  stone(x,y,st.b[i],1+.6*(1-e)*(1-e),Math.min(1,e*2.5))}
+ // 被提的棋子：放大並淡出
+ ghosts=ghosts.filter(o=>now-o.t<550);
+ for(const o of ghosts){const e=(now-o.t)/550,[x,y]=pos(o.x);stone(x,y,o.c,1+e*.35,1-e)}
+ // 落子漣漪
+ ripples=ripples.filter(o=>now-o.t<700);
+ for(const o of ripples){const e=(now-o.t)/700,[x,y]=pos(o.i);
+  g.strokeStyle=`rgba(255,240,200,${.8*(1-e)})`;g.lineWidth=3;g.beginPath();g.arc(x,y,C*.4+e*C*.9,0,7);g.stroke()}
+ // 最後一手標記
+ if(st.last>=0){const [x,y]=pos(st.last);g.fillStyle='#e0392b';g.beginPath();g.arc(x,y,C*.1,0,7);g.fill()}
+ // 終局地盤
+ if(terr)for(let i=0;i<81;i++)if(terr[i]&&!st.b[i]){const [x,y]=pos(i);
+  g.fillStyle=terr[i]===1?'#000':'#fff';g.globalAlpha=.75;g.fillRect(x-7,y-7,14,14);g.globalAlpha=1}
+ requestAnimationFrame(draw)}
+
+/* ---------- 輸入與介面 ---------- */
+function idx(e){const r=cv.getBoundingClientRect(),x=(e.clientX-r.left)*S/r.width,y=(e.clientY-r.top)*S/r.height;
+ const cx=Math.round((x-M)/C),cy=Math.round((y-M)/C);
+ if(cx<0||cy<0||cx>=N||cy>=N||Math.hypot(x-(M+cx*C),y-(M+cy*C))>C*.5)return -1;return cy*N+cx}
+cv.addEventListener('pointermove',e=>hov=idx(e));
+cv.addEventListener('pointerleave',()=>hov=-1);
+cv.addEventListener('click',e=>play(idx(e)));
+$('pass').onclick=()=>{if(humanTurn())doPass()};
+$('undo').onclick=()=>{
+ if(busy||!hist.length)return;
+ do{st=hist.pop();moves=Math.max(0,moves-1)}while(hist.length&&$('mode').value==='ai'&&st.turn!==1);
+ over=false;terr=null;ghosts=[];ripples=[];ui('已悔棋')};
+$('new').onclick=newGame;
+$('mode').onchange=newGame;
+function showOv(t,p,b,fn){$('ot').textContent=t;$('op').innerHTML=p;$('ob').textContent=b;$('ov').classList.remove('h');
+ $('ob').onclick=()=>{initAudio();$('ov').classList.add('h');fn&&fn()}}
+newGame();
+showOv('九路圍棋','點選棋盤交叉點落子，提光對方的氣即可吃子。<br>背景音樂與音效需在點擊後啟動。','開始遊戲');
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
